@@ -17,6 +17,13 @@
 ;; the nested ssh/docker case.  With neither, nothing is recorded: junk
 ;; from `cat', a pager, or an unechoed password prompt is skipped for free.
 ;;
+;; A command can span lines two ways.  Typed line by line, each Return
+;; leaves a continuation prompt ("> ", "quote> ", psql's "db-> ") and the
+;; line is appended to the entry above it.  Pasted, or edited in zsh's
+;; multi-line buffer, the later lines have no prompt at all, so the input
+;; runs back to the last prompt above -- unless Return was pressed on a
+;; line in between, which makes it input to a running command instead.
+;;
 ;; `history/pick' reads this list *and* the buffer's own history, so a local
 ;; terminal still offers everything zsh wrote from Ghostty or tmux.
 ;;
@@ -40,6 +47,7 @@
 (declare-function ghostel-alt-screen-p "ghostel")
 (declare-function ghostel--filter-soft-wraps "ghostel")
 (declare-function ghostel--regex-prompt-end "ghostel")
+(declare-function ghostel-paste-string "ghostel")
 (declare-function ghostel-send-string "ghostel")
 (declare-function ghostel-shell-history "ghostel-shell")
 (declare-function ghostel--line-mode-input-text "ghostel-line-mode")
@@ -77,15 +85,18 @@ The restore survives this `defvar' because savehist loads its file when
 `savehist-mode' turns on, which init.el does after loading helpers.el.")
 
 (defun history/global-add (input)
-  "Record INPUT in `history/global'.
-`add-to-history' does the rest: it drops empty input and a repeat of the
-previous entry, honours `history-delete-duplicates', and truncates to the
+  "Record INPUT in `history/global'; return the entry, nil if skipped.
+`add-to-history' does the rest: it drops a repeat of the previous
+entry, honours `history-delete-duplicates', and truncates to the
 `history-length' property that `history/global-setup' puts on the symbol."
-  (unless (or (and history/global-ignore-regexp
-                   (string-match-p history/global-ignore-regexp input))
-              (and history/global-max-length
-                   (> (length input) history/global-max-length)))
-    (add-to-history 'history/global (string-trim input))))
+  (let ((entry (string-trim input)))
+    (unless (or (string-empty-p entry)
+                (and history/global-ignore-regexp
+                     (string-match-p history/global-ignore-regexp input))
+                (and history/global-max-length
+                     (> (length input) history/global-max-length)))
+      (add-to-history 'history/global entry)
+      entry)))
 
 ;;; Capture
 
@@ -117,57 +128,146 @@ previous entry, honours `history-delete-duplicates', and truncates to the
       (forward-line 1))
     (line-end-position)))
 
-(defun history/ghostel--input-start ()
-  "Where the input at the cursor begins, or nil when no prompt is found.
-`ghostel-input-start-point' over the whole soft-wrapped line rather than
-just the cursor row: the rightmost OSC 133 prompt char before the
-cursor, else `ghostel-prompt-regexp' at the start of the first row.
+(defun history/ghostel--line-above (bol)
+  "Start of the soft-wrapped line above the one starting at BOL, or nil."
+  (when (> bol (point-min))
+    (history/ghostel--logical-bol (1- bol))))
 
-A row that starts with \"<\" is readline's horizontal-scroll mode, which
-it falls back to when the terminal type is unknown on the far side (an
-ssh hop that lacks the terminfo entry): the start of the command has
-scrolled off and is nowhere in the buffer, so record nothing rather
-than a truncated command."
-  (when-let* ((cursor ghostel--cursor-char-pos))
-    (let* ((bol (history/ghostel--logical-bol cursor))
-           (pos cursor))
-      (while (and (> pos bol)
-                  (not (get-text-property (1- pos) 'ghostel-prompt)))
-        (setq pos (1- pos)))
-      (cond
-       ((> pos bol) pos)
-       ((eq (char-after bol) ?<) nil)
-       (t (ghostel--regex-prompt-end bol))))))
+(defun history/ghostel--text (start end)
+  "The input between START and END, as it would have been typed.
+Soft wraps are joined back up; hard newlines -- one per input line --
+stay, with the padding the terminal leaves at the end of each removed."
+  (mapconcat #'string-trim-right
+             (split-string (substring-no-properties
+                            (ghostel--filter-soft-wraps (buffer-substring start end)))
+                           "\n")
+             "\n"))
+
+(defun history/ghostel--unhide (start)
+  "Back START up over a space the user typed after the prompt.
+`ghostel-prompt-regexp' ends in `[  ]*', so it swallows every space
+after the prompt sigil -- including one the user typed to hide the
+command.  Hand back all but the prompt's own separator so
+`history/global-ignore-regexp' can still see it.  Under OSC 133 nothing
+is over-consumed and this is a no-op."
+  (let ((eaten (save-excursion
+                 (goto-char start)
+                 (- (skip-chars-backward "  ")))))
+    (- start (max 0 (1- eaten)))))
+
+(defcustom history/continuation-prompt-regexp
+  "\\(?:[a-z ]*>\\|[^ \n]*[-'\"(*]>\\|\\.\\.\\.\\) "
+  "Regexp matching a continuation prompt at the start of a row.
+What a shell or REPL shows when Return did not finish the command:
+bash's \"> \", zsh's \"quote> \" and \"for> \", psql's \"db-> \" and
+\"db'> \", Python's \"... \".  A line there is appended to the entry
+the line above it recorded, instead of becoming an entry of its own."
+  :type 'regexp
+  :group 'shell)
+
+(defun history/ghostel--prompt (bol limit)
+  "Classify the prompt on the soft-wrapped line starting at BOL.
+Return (primary . INPUT-START) or (continuation . INPUT-START), nil when
+the line has no prompt, and `scrolled' for a line readline has scrolled
+sideways.  LIMIT bounds the search for an OSC 133 prompt char.
+
+That last case is a row starting with \"<\": readline's horizontal-scroll
+mode, which it falls back to when the terminal type is unknown on the far
+side (an ssh hop that lacks the terminfo entry).  The start of the
+command has scrolled off and is nowhere in the buffer.
+
+Without OSC 133, `ghostel-prompt-regexp' alone would read the \"->>\" in
+a line of SQL as a prompt, so a regexp prompt has to end in a space."
+  (let ((pos limit))
+    (while (and (> pos bol)
+                (not (get-text-property (1- pos) 'ghostel-prompt)))
+      (setq pos (1- pos)))
+    (cond
+     ((eq (char-after bol) ?<) 'scrolled)
+     ((save-excursion
+        (goto-char bol)
+        (looking-at history/continuation-prompt-regexp))
+      (cons 'continuation (match-end 0)))
+     ((> pos bol) (cons 'primary pos))
+     (t (let ((end (ghostel--regex-prompt-end bol)))
+          (when (and end (memq (char-before end) '(?\s ? )))
+            (cons 'primary (history/ghostel--unhide end))))))))
+
+(defvar-local history/ghostel--last-return nil
+  "(LINE . ENTRY) for the last Return pressed in this buffer.
+LINE is the text of the line it was pressed on and ENTRY what that
+recorded, nil for nothing.  The text and not a marker, because ghostel
+rewrites the rows on screen and a marker into them does not survive.")
+
+(defun history/ghostel--returned-p (bol)
+  "Non-nil when the last Return was pressed on the line starting at BOL."
+  (and history/ghostel--last-return
+       (equal (car history/ghostel--last-return)
+              (buffer-substring-no-properties
+               bol (history/ghostel--logical-eol bol)))))
+
+(defun history/ghostel--input-above (bol)
+  "Input start of the nearest primary prompt above BOL, or nil.
+For input that runs over several lines without a prompt on each: a
+multi-line paste, or zsh's editing buffer.  Gives up at a line Return
+was pressed on, since everything below that went to whatever the
+command reads -- `cat', a here-doc, a password prompt -- and after 100
+lines."
+  (let ((row bol) (budget 100) start)
+    (while (and (not start)
+                (> (setq budget (1- budget)) 0)
+                (setq row (history/ghostel--line-above row))
+                (not (history/ghostel--returned-p row)))
+      (pcase (history/ghostel--prompt row (history/ghostel--logical-eol row))
+        ('scrolled (setq budget 0))
+        (`(primary . ,s) (setq start s))))
+    start))
 
 (defun history/ghostel--submitted-input ()
-  "Return the text sitting at the current ghostel prompt, or nil.
-Nil while a fullscreen TUI owns the screen, and nil when no prompt can
-be located -- see the commentary above."
+  "Return (INPUT . FRAGMENT) for what Return is about to submit, or nil.
+INPUT is the whole command, nil when none can be located -- see the
+commentary above.  FRAGMENT is the entry an earlier Return recorded for
+the command's first lines, which INPUT supersedes.  Nil altogether while
+a fullscreen TUI owns the screen."
   (when (and (derived-mode-p 'ghostel-mode)
-             (not (ghostel-alt-screen-p)))
-    (let ((start (history/ghostel--input-start)))
-      (when start
-        ;; `ghostel-prompt-regexp' ends in `[ \u00a0]*\=', so it swallows
-        ;; every space after the prompt sigil -- including one the user typed
-        ;; to hide the command.  Hand back all but the prompt's own separator
-        ;; so `history/global-ignore-regexp' can still see it.  Under OSC 133
-        ;; nothing is over-consumed and this is a no-op.
-        (let* ((eaten (save-excursion
-                        (goto-char start)
-                        (- (skip-chars-backward " \u00a0"))))
-               (start (- start (max 0 (1- eaten))))
-               (end (history/ghostel--logical-eol start)))
-          (when (> end start)
-            (substring-no-properties
-             (ghostel--filter-soft-wraps (buffer-substring start end)))))))))
+             (not (ghostel-alt-screen-p))
+             ghostel--cursor-char-pos)
+    (let* ((cursor ghostel--cursor-char-pos)
+           (bol (history/ghostel--logical-bol cursor))
+           (eol (history/ghostel--logical-eol cursor))
+           (above (history/ghostel--line-above bol))
+           (prior (and above (history/ghostel--returned-p above)
+                       (cdr history/ghostel--last-return))))
+      (pcase (history/ghostel--prompt bol cursor)
+        ('scrolled nil)
+        ;; Only a continuation of the line right above: a REPL whose
+        ;; primary prompt is "> " prints output in between.
+        (`(continuation . ,start)
+         (let ((line (history/ghostel--text start eol)))
+           (if prior
+               (cons (concat prior "\n" line) prior)
+             (list line))))
+        (`(primary . ,start) (list (history/ghostel--text start eol)))
+        (_ (unless (and above (history/ghostel--returned-p above))
+             (when-let* ((start (history/ghostel--input-above bol)))
+               (list (history/ghostel--text start eol)))))))))
 
 (defun history/ghostel-record-return (&rest _)
   "Record the prompt line when Return is what is being sent to the pty.
 Advice on `ghostel--send-event', which handles every key in char and
 semi-char mode, so it has to filter for Return itself."
-  (when (memq (event-basic-type last-command-event) '(?\r return))
-    (when-let* ((input (history/ghostel--submitted-input)))
-      (history/global-add input))))
+  (when (and (memq (event-basic-type last-command-event) '(?\r return))
+             (derived-mode-p 'ghostel-mode)
+             ghostel--cursor-char-pos)
+    (let* ((bol (history/ghostel--logical-bol ghostel--cursor-char-pos))
+           (line (buffer-substring-no-properties
+                  bol (history/ghostel--logical-eol bol)))
+           (input (history/ghostel--submitted-input))
+           (entry (and (car input) (history/global-add (car input)))))
+      ;; The fragment goes only once the whole command is in.
+      (when (and entry (cdr input))
+        (setq history/global (delete (cdr input) history/global)))
+      (setq history/ghostel--last-return (cons line entry)))))
 
 (defun history/ghostel-record-line-mode (&rest _)
   "Record the line-mode input.  Advice on `ghostel-line-mode-send'.
@@ -350,7 +450,12 @@ prefix argument GLOBAL-ONLY, offer only the global history."
     (cond
      ((eq (bound-and-true-p ghostel--input-mode) 'line)
       (ghostel--line-mode-replace-input cmd))
-     ((derived-mode-p 'ghostel-mode) (ghostel-send-string cmd))
+     ;; Bracketed paste, or every newline in a multi-line command would
+     ;; run what precedes it.
+     ((derived-mode-p 'ghostel-mode)
+      (if (string-search "\n" cmd)
+          (ghostel-paste-string cmd)
+        (ghostel-send-string cmd)))
      ((derived-mode-p 'comint-mode)
       (delete-region (comint-line-beginning-position) (point-max))
       (insert cmd))
