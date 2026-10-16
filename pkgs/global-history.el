@@ -11,12 +11,11 @@
 ;;
 ;; So record submitted lines here instead, from every ghostel and comint
 ;; buffer, into one savehist-backed list.  The capture point is Return, and
-;; the prompt/input boundary comes from `ghostel-input-start-point': OSC 133
-;; markers when the shell emits them, `ghostel-prompt-regexp' when it does
-;; not -- which is exactly the nested ssh/docker case.  With neither, that
-;; function returns the cursor position itself, so the captured region is
-;; empty and nothing is recorded: junk from `cat', a pager, or an unechoed
-;; password prompt is skipped for free.
+;; the prompt/input boundary is found the way `ghostel-input-start-point'
+;; does it, but across a soft-wrapped line: OSC 133 markers when the shell
+;; emits them, `ghostel-prompt-regexp' when it does not -- which is exactly
+;; the nested ssh/docker case.  With neither, nothing is recorded: junk
+;; from `cat', a pager, or an unechoed password prompt is skipped for free.
 ;;
 ;; `history/pick' reads this list *and* the buffer's own history, so a local
 ;; terminal still offers everything zsh wrote from Ghostty or tmux.
@@ -39,11 +38,13 @@
 (require 'subr-x)
 
 (declare-function ghostel-alt-screen-p "ghostel")
-(declare-function ghostel-input-start-point "ghostel")
+(declare-function ghostel--filter-soft-wraps "ghostel")
+(declare-function ghostel--regex-prompt-end "ghostel")
 (declare-function ghostel-send-string "ghostel")
 (declare-function ghostel-shell-history "ghostel-shell")
 (declare-function ghostel--line-mode-input-text "ghostel-line-mode")
 (declare-function ghostel--line-mode-replace-input "ghostel-line-mode")
+(defvar ghostel--cursor-char-pos)
 (defvar ghostel--input-mode)
 
 ;;; Storage
@@ -88,13 +89,63 @@ previous entry, honours `history-delete-duplicates', and truncates to the
 
 ;;; Capture
 
+;; A command longer than the terminal is wide wraps onto further rows, and
+;; by the time Return is pressed the cursor sits on the last of them --
+;; which has no prompt, so `ghostel-input-start-point' (cursor row only)
+;; finds nothing and the command was dropped.  ghostel marks the newlines
+;; it inserts for a soft wrap with `ghostel-wrap', so the logical line can
+;; be put back together around the cursor.
+
+(defun history/ghostel--wrap-newline-p (pos)
+  "Non-nil when POS holds a newline that ghostel inserted for a soft wrap."
+  (and pos (eq (char-after pos) ?\n) (get-text-property pos 'ghostel-wrap)))
+
+(defun history/ghostel--logical-bol (pos)
+  "Start of the first row of the soft-wrapped line that POS is on."
+  (save-excursion
+    (goto-char pos)
+    (while (and (> (line-beginning-position) (point-min))
+                (history/ghostel--wrap-newline-p (1- (line-beginning-position))))
+      (forward-line -1))
+    (line-beginning-position)))
+
+(defun history/ghostel--logical-eol (pos)
+  "End of the last row of the soft-wrapped line that POS is on."
+  (save-excursion
+    (goto-char pos)
+    (while (history/ghostel--wrap-newline-p (line-end-position))
+      (forward-line 1))
+    (line-end-position)))
+
+(defun history/ghostel--input-start ()
+  "Where the input at the cursor begins, or nil when no prompt is found.
+`ghostel-input-start-point' over the whole soft-wrapped line rather than
+just the cursor row: the rightmost OSC 133 prompt char before the
+cursor, else `ghostel-prompt-regexp' at the start of the first row.
+
+A row that starts with \"<\" is readline's horizontal-scroll mode, which
+it falls back to when the terminal type is unknown on the far side (an
+ssh hop that lacks the terminfo entry): the start of the command has
+scrolled off and is nowhere in the buffer, so record nothing rather
+than a truncated command."
+  (when-let* ((cursor ghostel--cursor-char-pos))
+    (let* ((bol (history/ghostel--logical-bol cursor))
+           (pos cursor))
+      (while (and (> pos bol)
+                  (not (get-text-property (1- pos) 'ghostel-prompt)))
+        (setq pos (1- pos)))
+      (cond
+       ((> pos bol) pos)
+       ((eq (char-after bol) ?<) nil)
+       (t (ghostel--regex-prompt-end bol))))))
+
 (defun history/ghostel--submitted-input ()
   "Return the text sitting at the current ghostel prompt, or nil.
 Nil while a fullscreen TUI owns the screen, and nil when no prompt can
 be located -- see the commentary above."
   (when (and (derived-mode-p 'ghostel-mode)
              (not (ghostel-alt-screen-p)))
-    (let ((start (ghostel-input-start-point)))
+    (let ((start (history/ghostel--input-start)))
       (when start
         ;; `ghostel-prompt-regexp' ends in `[ \u00a0]*\=', so it swallows
         ;; every space after the prompt sigil -- including one the user typed
@@ -105,9 +156,10 @@ be located -- see the commentary above."
                         (goto-char start)
                         (- (skip-chars-backward " \u00a0"))))
                (start (- start (max 0 (1- eaten))))
-               (end (save-excursion (goto-char start) (line-end-position))))
+               (end (history/ghostel--logical-eol start)))
           (when (> end start)
-            (buffer-substring-no-properties start end)))))))
+            (substring-no-properties
+             (ghostel--filter-soft-wraps (buffer-substring start end)))))))))
 
 (defun history/ghostel-record-return (&rest _)
   "Record the prompt line when Return is what is being sent to the pty.
