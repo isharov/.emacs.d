@@ -662,17 +662,18 @@
 ;; Remote shells.  These were comint `shell' buffers; ghostel spawns the
 ;; shell on the far end of the TRAMP path instead, so they are real ptys
 ;; (fzf, htop, less behave) and feed the global history like any other
-;; terminal.  The macro lives in helpers.el.
-(ghostel/define-remote-shell arneb    "/ssh:root@arneb#20002:/")
-(ghostel/define-remote-shell bastion  "/ssh:isharov@bastion.prd.clapp.clteam.io:/home/isharov/")
-(ghostel/define-remote-shell gitlab   "/ssh:root@gitlab:/root/")
-(ghostel/define-remote-shell synology "/ssh:192.168.1.3:~/")
-(ghostel/define-remote-shell ob-analyzer-finland-01 "/ssh:root@ob-analyzer-finland-01:/root/")
-(ghostel/define-remote-shell ob-analyzer-finland-02 "/ssh:root@ob-analyzer-finland-02:/root/")
-(ghostel/define-remote-shell ob-analyzer-finland-03 "/ssh:root@ob-analyzer-finland-03:/root/")
-(ghostel/define-remote-shell ob-analyzer-finland-04 "/ssh:root@ob-analyzer-finland-04:/root/")
-(ghostel/define-remote-shell ob-analyzer-germany    "/ssh:root@ob-analyzer-germany:/root/")
-(ghostel/define-remote-shell stg-ob-analyzer-00     "/ssh:root@stg-ob-analyzer-00:/root/")
+;; terminal.  The macro lives in helpers.el.  They use sshx: ssh's login
+;; bash would save TRAMP's `exec env ...' setup line to ~/.bash_history.
+(ghostel/define-remote-shell arneb    "/sshx:root@arneb#20002:/")
+(ghostel/define-remote-shell bastion  "/sshx:isharov@bastion.prd.clapp.clteam.io:/home/isharov/")
+(ghostel/define-remote-shell gitlab   "/sshx:root@gitlab:/root/")
+(ghostel/define-remote-shell synology "/sshx:192.168.1.3:~/")
+(ghostel/define-remote-shell ob-analyzer-finland-01 "/sshx:root@ob-analyzer-finland-01:/root/")
+(ghostel/define-remote-shell ob-analyzer-finland-02 "/sshx:root@ob-analyzer-finland-02:/root/")
+(ghostel/define-remote-shell ob-analyzer-finland-03 "/sshx:root@ob-analyzer-finland-03:/root/")
+(ghostel/define-remote-shell ob-analyzer-finland-04 "/sshx:root@ob-analyzer-finland-04:/root/")
+(ghostel/define-remote-shell ob-analyzer-germany    "/sshx:root@ob-analyzer-germany:/root/")
+(ghostel/define-remote-shell stg-ob-analyzer-00     "/sshx:root@stg-ob-analyzer-00:/root/")
 
 
 ;; org

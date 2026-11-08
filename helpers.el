@@ -297,7 +297,12 @@ same host, a number picks that instance."
        ;; it dynamically -- the autoload alone would leave it lexical.
        (require 'ghostel)
        (let ((ghostel-buffer-name ,buffer)
-             (default-directory ,dir))
+             (default-directory ,dir)
+             ;; `tramp-histfile-override' empties these in TRAMP's shell and
+             ;; the login shell ghostel execs would inherit them: no saved
+             ;; history for the arrows.  A bare name unsets it remotely.
+             (ghostel-environment (append '("HISTFILE" "HISTSIZE" "HISTFILESIZE")
+                                          ghostel-environment)))
          (ghostel arg)))))
 
 (defun isharov/selection ()
