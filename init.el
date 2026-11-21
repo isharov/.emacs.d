@@ -425,6 +425,8 @@
 ;; tramp mode
 (setq password-cache-expiry nil)
 (setq tramp-histfile-override t)  ;; disable history file
+;; Reopen as root: M-x tramp-revert-buffer-with-sudo (a file buffer) and
+;; tramp-dired-find-file-with-sudo (dired) -- built in, multi-hop aware.
 
 ;; docker
 (use-package docker

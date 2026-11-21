@@ -41,32 +41,6 @@
         (back-to-indentation))
     (beginning-of-line)))
 
-(defun sudo/edit-current-file ()
-  (interactive)
-  (let ((my-file-name) ; fill this with the file to open
-        (position))    ; if the file is already open save position
-    (if (equal major-mode 'dired-mode) ; test if we are in dired-mode
-        (progn
-          (setq my-file-name (dired-get-file-for-visit))
-          (find-alternate-file (tramp/prepare-sudo-string my-file-name)))
-      (setq my-file-name (buffer-file-name); hopefully anything else is an already opened file
-            position (point))
-      (find-alternate-file (tramp/prepare-sudo-string my-file-name))
-      (goto-char position))))
-
-(defun tramp/prepare-sudo-string (tempfile)
-  (if (file-remote-p tempfile)
-      (let ((vec (tramp-dissect-file-name tempfile)))
-        (tramp-make-tramp-file-name
-         "sudo"
-         (tramp-file-name-user nil)
-         (tramp-file-name-host vec)
-         (tramp-file-name-localname vec)
-         (format "ssh:%s@%s|"
-                 (tramp-file-name-user vec)
-                 (tramp-file-name-host vec))))
-    (concat "/sudo:root@localhost:" tempfile)))
-
 (defun path/replace-first (str old new)
   (replace-regexp-in-string (concat "\\(/" old "/\\).*\\'")
                             (concat "/" new "/") str nil nil 1))
