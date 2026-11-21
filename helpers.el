@@ -189,42 +189,17 @@
   (buffer/mapc-buffers 'comint-write-input-ring))
 
 (defun project/root ()
-  (or (bound-and-true-p project-current-directory-override)
-      (if (tramp-tramp-file-p (buffer-file-name))
-          (path/current-dir)
-        (or (project/locals-root)
-            (project/git-root default-directory)
-            default-directory))))
-
-(defun project/locals-root ()
-  (defun parent-dir (path)
-    (file-name-directory (directory-file-name path)))
-  (defun dir-has-project-file (path)
-    (or (file-exists-p (concat path "/.dir-locals.el"))
-        (file-exists-p (concat path "/.emacs-project"))))
-  (let ((path default-directory)
-        (return-path nil))
-    (while path
-      (cond ((string-equal path "/")
-             (setq return-path nil
-                   path nil))
-            ((dir-has-project-file path)
-             (setq return-path path
-                   path nil))
-            (t (setq path (parent-dir path)))))
-    return-path))
-
-(defun project/git-root (dir)
-  (with-temp-buffer
-    (if (eq 0 (call-process "git" nil t nil "rev-parse"))
-        (let ((cdup (with-output-to-string
-                      (with-current-buffer standard-output
-                        (cd dir)
-                        (call-process "git" nil t nil
-                                      "rev-parse" "--show-cdup")))))
-          (expand-file-name (concat (file-name-as-directory dir)
-                                    (car (split-string cdup "\n")))))
-      nil)))
+  "Root of the current project, as an absolute directory name.
+project.el finds it (`project-vc-extra-root-markers' in init.el adds
+\".project\"), and honours `project-switch-project's directory override.
+A remote file uses its own directory: searching a TRAMP tree upwards for
+a root is slow.  Outside a project, `default-directory'."
+  (require 'project)
+  (if (tramp-tramp-file-p (buffer-file-name))
+      (path/current-dir)
+    (let ((pr (project-current nil)))
+      ;; expanded: `path/related-dir' cuts this prefix off an expanded path
+      (expand-file-name (if pr (project-root pr) default-directory)))))
 
 (defmacro project/with-root (&rest body)
   `(let ((default-directory (project/root)))
