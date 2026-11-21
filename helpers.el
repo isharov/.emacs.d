@@ -271,13 +271,16 @@ a repository by looking at `default-directory' -- hence this wrapper."
     (magit-status default-directory)))
 
 (defun project/ghostel ()
-  "Start a new ghostel terminal, same as \\[universal-argument] \\[ghostel].
-Starts in the current project's root, falling back to `default-directory'
-outside a project -- so this is safe to bind globally."
+  "Start a new ghostel terminal in the current project's root.
+`ghostel-project-new' does the work: the buffer is named after the
+project (and the host, for a remote one), and `ghostel-project-next' /
+`-previous' / `-list-buffers' find it.  Outside a project that would
+prompt for one, so fall back to \\[universal-argument] \\[ghostel] in
+`default-directory' -- this is bound globally."
   (interactive)
   (require 'project)
-  (let* ((pr (project-current nil))  ; nil: never prompt, this is a shell
-         (default-directory (if pr (project-root pr) default-directory)))
+  (if (project-current nil)  ; nil: never prompt, this is a shell
+      (ghostel-project-new)
     (ghostel '(4))))
 
 (defmacro ghostel/define-remote-shell (host dir)
