@@ -45,6 +45,7 @@
 (require 'subr-x)
 
 (declare-function ghostel-alt-screen-p "ghostel")
+(declare-function ghostel-command-running-p "ghostel")
 (declare-function ghostel--filter-soft-wraps "ghostel")
 (declare-function ghostel--regex-prompt-end "ghostel")
 (declare-function ghostel-paste-string "ghostel")
@@ -248,6 +249,14 @@ a fullscreen TUI owns the screen."
                (cons (concat prior "\n" line) prior)
              (list line))))
         (`(primary . ,start) (list (history/ghostel--text start eol)))
+        ;; A prompt-less line is more input only while the shell itself
+        ;; is reading it.  With a command running it is that command's
+        ;; prompt -- "Proceed? [y/N]" -- and the walk up would take its
+        ;; output for input, back to anything the prompt regexp matches
+        ;; (the "> " in a printed "<any branch> ").  This gives up a
+        ;; multi-line paste into a nested ssh shell, which runs as a
+        ;; command too.
+        ((guard (ghostel-command-running-p)) nil)
         (_ (unless (and above (history/ghostel--returned-p above))
              (when-let* ((start (history/ghostel--input-above bol)))
                (list (history/ghostel--text start eol)))))))))
