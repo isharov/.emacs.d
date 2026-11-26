@@ -434,14 +434,27 @@ neither."
 
 (defun history/candidates (&optional global-only)
   "Merged history for the current buffer, newest first, deduplicated.
-The buffer's own history comes first -- see `history/shell-history' --
-then everything ever recorded globally.  GLOBAL-ONLY skips the buffer's
-own, which for a terminal means skipping a subprocess (and, on TRAMP, a
-round trip)."
-  (let ((local (unless global-only (history/shell-history))))
-    ;; Trailing nil forces `append' to copy: `delete-dups' is destructive
-    ;; and would otherwise cut entries out of `history/global' itself.
-    (delete-dups (append local history/global nil))))
+Merges the buffer's own history -- see `history/shell-history' -- with
+everything ever recorded globally.  GLOBAL-ONLY skips the buffer's own,
+which for a terminal means skipping a subprocess (and, on TRAMP, a
+round trip).
+
+Neither list has timestamps, so the merge goes by where they meet.
+Local entries above the first one the global history also has were run
+outside Emacs (Ghostty, tmux) after anything recorded here, so they
+lead; then the global history, which is in true recency order for
+everything typed in Emacs -- including nested ssh/docker shells the
+local one never sees; then the rest of the local history.  Putting all
+of the local history first instead buries a command just run over ssh
+behind thousands of older local ones."
+  (let* ((local (unless global-only (history/shell-history)))
+         (seen (make-hash-table :test #'equal :size (length history/global))))
+    (dolist (e history/global) (puthash e t seen))
+    (let ((fresh (seq-take-while (lambda (e) (not (gethash e seen))) local)))
+      ;; Trailing nil forces `append' to copy: `delete-dups' is destructive
+      ;; and would otherwise cut entries out of `history/global' itself.
+      (delete-dups (append fresh history/global
+                           (nthcdr (length fresh) local) nil)))))
 
 (defun history/pick (&optional global-only)
   "Pick a command from the shell history and put it at the prompt.
