@@ -668,14 +668,16 @@
 ;; bash would save TRAMP's `exec env ...' setup line to ~/.bash_history.
 (ghostel/define-remote-shell arneb    "/sshx:root@arneb#20002:/")
 (ghostel/define-remote-shell bastion  "/sshx:isharov@bastion.prd.clapp.clteam.io:/home/isharov/")
-(ghostel/define-remote-shell gitlab   "/sshx:root@gitlab:/root/")
+(ghostel/define-remote-shell gitlab-runner "/sshx:root@gitlab-runner.clteam.io:/root/")
 (ghostel/define-remote-shell synology "/sshx:192.168.1.3:~/")
-(ghostel/define-remote-shell ob-analyzer-finland-01 "/sshx:root@ob-analyzer-finland-01:/root/")
-(ghostel/define-remote-shell ob-analyzer-finland-02 "/sshx:root@ob-analyzer-finland-02:/root/")
-(ghostel/define-remote-shell ob-analyzer-finland-03 "/sshx:root@ob-analyzer-finland-03:/root/")
-(ghostel/define-remote-shell ob-analyzer-finland-04 "/sshx:root@ob-analyzer-finland-04:/root/")
-(ghostel/define-remote-shell ob-analyzer-germany    "/sshx:root@ob-analyzer-germany:/root/")
-(ghostel/define-remote-shell stg-ob-analyzer-00     "/sshx:root@stg-ob-analyzer-00:/root/")
+(ghostel/define-remote-shell ob-analyzer-germany "/sshx:root@ob-analyzer-germany.prd.zent.clteam.io:/root/")
+(ghostel/define-remote-shell ob-analyzer-00     "/sshx:root@ob-analyzer-00.prd.zent.clteam.io:/root/")
+(ghostel/define-remote-shell ob-analyzer-01     "/sshx:root@ob-analyzer-01.prd.zent.clteam.io:/root/")
+(ghostel/define-remote-shell ob-analyzer-02     "/sshx:root@ob-analyzer-02.prd.zent.clteam.io:/root/")
+(ghostel/define-remote-shell ob-analyzer-03     "/sshx:root@ob-analyzer-03.prd.zent.clteam.io:/root/")
+(ghostel/define-remote-shell ob-analyzer-04     "/sshx:root@ob-analyzer-04.prd.zent.clteam.io:/root/")
+(ghostel/define-remote-shell stg-ob-analyzer-00 "/sshx:root@ob-analyzer-00.stg.zent.clteam.io:/root/")
+(ghostel/define-remote-shell stg-ob-analyzer-01 "/sshx:root@ob-analyzer-01.stg.zent.clteam.io:/root/")
 
 
 ;; org
