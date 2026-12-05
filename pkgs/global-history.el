@@ -53,8 +53,13 @@
 (declare-function ghostel-shell-history "ghostel-shell")
 (declare-function ghostel--line-mode-input-text "ghostel-line-mode")
 (declare-function ghostel--line-mode-replace-input "ghostel-line-mode")
+(declare-function vertico--update "vertico")
+(declare-function vertico--goto "vertico")
+(declare-function vertico--exhibit "vertico")
 (defvar ghostel--cursor-char-pos)
 (defvar ghostel--input-mode)
+(defvar vertico--input)
+(defvar vertico--index)
 
 ;;; Storage
 
@@ -98,6 +103,20 @@ entry, honours `history-delete-duplicates', and truncates to the
                      (> (length input) history/global-max-length)))
       (add-to-history 'history/global entry)
       entry)))
+
+(defun history/delete-entry (entry)
+  "Remove ENTRY from global history and the current buffer's comint ring.
+Save the updated ring when it has a history file, and global history
+when savehist is enabled."
+  (when (and (derived-mode-p 'comint-mode)
+             (ring-p comint-input-ring)
+             (ring-member comint-input-ring entry))
+    (while-let ((index (ring-member comint-input-ring entry)))
+      (ring-remove comint-input-ring index))
+    (setq comint-input-ring-index nil)
+    (comint-write-input-ring))
+  (setq history/global (delete entry history/global))
+  (when (bound-and-true-p savehist-mode) (savehist-save)))
 
 ;;; Capture
 
@@ -456,19 +475,65 @@ behind thousands of older local ones."
       (delete-dups (append fresh history/global
                            (nthcdr (length fresh) local) nil)))))
 
+(defvar-local history/picker--delete-function nil
+  "Function deleting an entry from the current picker's completion table.")
+
+(defun history/delete-candidate ()
+  "Delete the selected history candidate without leaving the picker.
+Bound to C-c C-d only in `history/pick'."
+  (interactive)
+  (unless history/picker--delete-function
+    (user-error "Use this command inside the history picker"))
+  ;; Consult provides adapters for Vertico and other completion UIs.  The
+  ;; selected candidate can differ from the text typed in the minibuffer.
+  (let ((entry (run-hook-with-args-until-success
+                'consult--completion-candidate-hook))
+        (index (and (bound-and-true-p vertico--input) vertico--index)))
+    (unless (stringp entry) (user-error "No history candidate selected"))
+    (funcall history/picker--delete-function (substring-no-properties entry))
+    (if index
+        (progn
+          ;; The deleted candidate can no longer anchor Vertico's selection.
+          ;; Recompute synchronously, then keep its row (or the new last row).
+          ;; Do not interrupt the update when another deletion is queued.
+          (setq vertico--input t)
+          (vertico--update)
+          (vertico--goto index)
+          (vertico--exhibit))
+      (run-hooks 'consult--completion-refresh-hook))
+    (minibuffer-message " [History entry deleted]")))
+
 (defun history/pick (&optional global-only)
   "Pick a command from the shell history and put it at the prompt.
 The command is typed but not sent, so it can still be edited.  With a
-prefix argument GLOBAL-ONLY, offer only the global history."
+prefix argument GLOBAL-ONLY, offer only the global history.
+Use C-c C-d to delete the selected candidate, keeping the picker open.
+Also removes matching entries from the source buffer's comint input ring.
+Terminal shell history is managed externally; its entries may reappear."
   (interactive "P")
-  (let* ((cmds (history/candidates global-only))
-         (cmd (completing-read
-               "History: "
-               (lambda (str pred action)
-                 (if (eq action 'metadata)
-                     '(metadata (display-sort-function . identity))
-                   (complete-with-action action cmds str pred)))
-               nil t)))
+  (require 'consult)
+  (let* ((source-buffer (current-buffer))
+         (cmds (history/candidates global-only))
+         (cmd (minibuffer-with-setup-hook
+                  (:append
+                   (lambda ()
+                     (use-local-map
+                      (define-keymap :parent (current-local-map)
+                        "C-c C-d" #'history/delete-candidate))
+                     (setq-local history/picker--delete-function
+                                 (lambda (entry)
+                                   (unless (member entry cmds)
+                                     (user-error "No history candidate selected"))
+                                   (with-current-buffer source-buffer
+                                     (history/delete-entry entry))
+                                   (setq cmds (delete entry cmds))))))
+                (completing-read
+                 "History (C-c C-d deletes): "
+                 (lambda (str pred action)
+                   (if (eq action 'metadata)
+                       '(metadata (display-sort-function . identity))
+                     (complete-with-action action cmds str pred)))
+                 nil t))))
     (cond
      ((eq (bound-and-true-p ghostel--input-mode) 'line)
       (ghostel--line-mode-replace-input cmd))
